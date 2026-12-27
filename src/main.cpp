@@ -1,13 +1,5 @@
-#include <algorithm>
-#include <cmath>
-#include <fstream>
-#include <iomanip>
-#include <iostream>
-#include <limits>
-#include <map>
-#include <stdexcept>
-#include <string>
-#include <vector>
+#include <bits/stdc++.h>
+
 
 using namespace std;
 using Real = long double;
