@@ -1,0 +1,6 @@
+*.exe
+*.idx
+/prog
+/bench
+/answers.txt
+__pycache__/
