@@ -2,6 +2,7 @@
 import random
 import subprocess
 import tempfile
+from decimal import Decimal, getcontext
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
@@ -9,6 +10,7 @@ prog = root / "prog.exe"
 if not prog.exists():
     prog = root / "prog"
 rng = random.Random(42)
+total = 0
 
 
 def cross(a, b, p):
@@ -44,6 +46,7 @@ def reference(polygons, points):
 
 
 def check(name, polys, queries, expected):
+    global total
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         (folder / "p").write_text(polys)
@@ -53,10 +56,12 @@ def check(name, polys, queries, expected):
                         "--output", "ans"], cwd=tmp, check=True)
         actual = (folder / "ans").read_text().splitlines()
         expected = list(map(str, expected))
-        assert len(actual) == len(expected), name
+        if len(actual) != len(expected):
+            raise AssertionError((name, len(actual), len(expected)))
         for i, (a, b) in enumerate(zip(actual, expected)):
             if a != b:
                 raise AssertionError((name, i, a, b))
+        total += len(actual)
         print(name, len(actual), "OK")
 
 
@@ -88,4 +93,78 @@ for i in range(36):
     shapes.append(poly)
 points = [(rng.randrange(-5, 305), rng.randrange(-5, 305)) for _ in range(5000)]
 compare("random", shapes, points + [p for poly in shapes for p in poly])
+
+
+def square(r):
+    return [(-r, -r), (r, -r), (r, r), (-r, r)]
+
+
+# У двух квадратов совпадают центры, но между границами есть узкий зазор.
+getcontext().prec = 100
+eps = Decimal('1e-30')
+compare("tiny gap", [square(1 + eps), square(1)],
+        [(0, 0), (1, 0), (1+eps/2, 0), (1+eps, 0), (1+2*eps, 0),
+         (0, -1-eps/2), (1+eps, 1+eps)])
+check("precision beyond index", "3 0 0 2 0 0 2",
+      "1 1\n1 1.000000000000000000000000000001\n1 0.999999999999999999999999999999",
+      [0, -1, 0])
+check("scientific notation", "4 -1e-40 0 1e-40 0 1e-40 2 -1e-40 2",
+      "+.1e-39 1.\n-1.1e-40 1\n0 0", [0, -1, 0])
+
+# Общая абсцисса у нескольких вертикальных сторон, у вершин и у запросов.
+parallel = [[(0,y), (4,y), (4,y+2), (0,y+2)] for y in range(0,100,4)]
+parallel += [[(4,101), (7,104), (4,107)], [(1,109), (4,110), (1,111)]]
+compare("same x", parallel, [(x,y) for y in range(-1,113) for x in (0,1,3,4,5,7)])
+
+# Длинная фигура проходит через множество столбцов, ещё одна далеко справа.
+far = 10**50
+wide = [[(-300,0), (500,0), (500,5), (-300,5)]]
+wide += [[(x,10), (x+1,11), (x,12)] for x in range(0,60,2)]
+wide += [[(far,0), (far+4,0), (far+4,4), (far,4)]]
+compare("crossing and outlier", wide, [(x,3) for x in range(-305,506)] +
+        [(far+i,2) for i in range(-1,6)])
+
+# В одной из ветвей родителя вершина имеет тот же X, что и начало дочерней фигуры.
+mixed = [[(-5,-1), (-1,-4), (2,1), (-1,4)],
+         [(-10,0), (-5,-9), (6,-9), (10,0), (6,9), (-5,9)],
+         [(-2,0), (-1,-1), (0,0), (-1,1)],
+         [(3,-2), (5,-2), (5,2), (3,2)]]
+compare("parents and slopes", mixed,
+        [(x/2,y/2) for x in range(-21,22) for y in range(-20,21)])
+
+# Проверяем разные версии в случайном порядке, в том числе после удаления рёбер.
+clouds = []
+for j in range(8):
+    for i in range(8):
+        x, y = 100*i, 100*j
+        shape = hull([(x+rng.randrange(90), y+rng.randrange(90)) for _ in range(50)])
+        clouds.append(shape if i % 2 else shape[::-1])
+rng.shuffle(clouds)
+queries = [(rng.randrange(800), rng.randrange(800)) for _ in range(3000)]
+queries.extend(p for shape in clouds for p in shape)
+rng.shuffle(queries)
+compare("old versions", clouds, queries)
+
+# Вложенные косые многоугольники. При переходе через вершины
+# меняются сразу несколько активных рёбер на разных уровнях.
+base = [(-6,-2), (-2,-5), (3,-4), (7,1), (2,6), (-4,4)]
+layers = [[(r*x, r*y) for x,y in base] for r in range(1,51)]
+rng.shuffle(layers)
+samples = [(rng.randrange(-360,361), rng.randrange(-360,361)) for _ in range(2000)]
+for layer in layers:
+    for a,b in zip(layer, layer[1:]+layer[:1]):
+        samples.append(a)
+        samples.append(((a[0]+b[0])/2, (a[1]+b[1])/2))
+compare("nested slopes", layers, samples)
+
+# Для концентрических квадратов номер известен по расстоянию до центра.
+radii = list(range(1, 10001))
+rng.shuffle(radii)
+ids = {r: i for i, r in enumerate(radii)}
+rows = ["4 " + " ".join(f"{x} {y}" for x,y in square(r)) for r in radii]
+xs = list(range(10002))
+rng.shuffle(xs)
+check("10000 squares", "\n".join(rows), "\n".join(f"{x} 0" for x in xs),
+      [ids.get(max(1, x), -1) for x in xs])
+print("Total:", total)
 
